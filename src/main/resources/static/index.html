@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sentinel War Room</title>
+<style>:root{color-scheme:light dark}body{font:16px system-ui;max-width:760px;margin:auto;padding:16px}input,select,textarea,button{font:inherit;width:100%;box-sizing:border-box;margin:4px 0}textarea,pre{font-family:monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere}section{border:1px solid #8886;border-radius:8px;padding:12px;margin:12px 0}meter{width:60%}</style>
+<h1>Sentinel War Room</h1>
+<input id="op" type="password" placeholder="Operator API key">
+<input id="ap" type="password" placeholder="Approver API key">
+<section><h2>Run a workflow</h2><select id="s"></select><textarea id="b" rows="9"></textarea><button id="go">Run</button><p id="clock"></p><div id="v"></div><pre id="o"></pre></section>
+<section><h2>Approval queue</h2><button id="load">Refresh</button><div id="q"></div></section>
+<script>
+const $=id=>document.getElementById(id);
+const samples={
+'war-room':{incidentId:'INC-1',impact:'Claim payouts failing',actionsTaken:'Investigating',eta:'TBD'},
+'sla/contention':[{id:'A',severity:'P2',elapsedMinutes:180},{id:'B',severity:'P2',elapsedMinutes:60}],
+'post-deployment':{incidentId:'INC-2',minutesSinceDeploy:35,errorRateBefore:0.2,errorRateAfter:7,featureFlagged:true},
+'escalations':{incidentId:'INC-3',healthChecked:true,probesChecked:true,knownErrorSearched:true,permissionsVerified:true,tracesCorrelated:false},
+'agents/DIAGNOSTICS/INC-1':{serviceName:'claims-service',symptom:'payout timeouts'}};
+for(const name in samples)$('s').add(new Option(name));
+$('s').onchange=()=>$('b').value=JSON.stringify(samples[$('s').value],null,2);$('s').onchange();
+function add(parent,tag,text){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+async function call(path,key,options={}){
+  const r=await fetch('/api/v1/'+path,{...options,headers:{'Content-Type':'application/json','X-API-Key':key}});
+  const text=await r.text();if(!r.ok)throw new Error(r.status+' '+text);return text}
+let timer;
+function countdown(){clearInterval(timer);const end=Date.now()+900000;timer=setInterval(()=>{const s=Math.max(0,Math.round((end-Date.now())/1000));$('clock').textContent=s?'Next executive update in '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'Executive update is DUE'},1000)}
+$('go').onclick=async()=>{const path=$('s').value;$('v').replaceChildren();$('o').textContent='Running…';
+  try{const text=await call(path,$('op').value,{method:'POST',body:$('b').value});
+    if(path.startsWith('agents/')){$('o').textContent=text;return}
+    const data=JSON.parse(text);$('o').textContent=JSON.stringify(data,null,2);
+    if(path==='sla/contention')for(const c of data){const p=add($('v'),'p',c.id+(c.escalate?' ESCALATE ':' ')),m=add(p,'meter','');m.max=1;m.high=.7;m.value=c.burnRate}
+    if(path==='war-room'){countdown();add($('v'),'h3','Mitigate first');for(const x of data.mitigationFirst)add($('v'),'p','☐ '+x);add($('v'),'h3','Parallel tracks');for(const x of data.tracks)add($('v'),'p',x);add($('v'),'h3','Executive update');add($('v'),'p',data.executiveUpdate)}
+    if(path==='escalations'){add($('v'),'h3','Tier '+data.tier);for(const x of data.missing)add($('v'),'p','Missing: '+x)}
+    loadQueue();
+  }catch(e){$('o').textContent=e.message}};
+async function loadQueue(){$('q').replaceChildren();
+  try{for(const a of JSON.parse(await call('approvals',$('op').value))){
+    if(a.approved)continue;
+    add($('q'),'p',a.incidentId+': '+a.action);
+    add($('q'),'button','Approve').onclick=async()=>{if(!window.confirm('Approve this action?'))return;
+      try{await call('approvals/'+a.id+'/approve',$('ap').value,{method:'POST'});loadQueue()}catch(e){add($('q'),'p',e.message)}}}
+  }catch(e){add($('q'),'p',e.message)}}
+$('load').onclick=loadQueue;
+</script>
