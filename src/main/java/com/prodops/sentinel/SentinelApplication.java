@@ -1,5 +1,7 @@
 package com.prodops.sentinel;
 
+import com.prodops.sentinel.config.RosterProperties;
+
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
