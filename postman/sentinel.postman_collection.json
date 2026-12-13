@@ -1,0 +1,1246 @@
+{
+ "info": {
+  "name": "Sentinel ProdOps Agent",
+  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+  "description": "Run folders in order. See TESTING.md."
+ },
+ "variable": [
+  {
+   "key": "baseUrl",
+   "value": "http://localhost:8080"
+  },
+  {
+   "key": "operatorKey",
+   "value": "change-me-operator"
+  },
+  {
+   "key": "approverKey",
+   "value": "change-me-approver"
+  },
+  {
+   "key": "approvalId",
+   "value": ""
+  },
+  {
+   "key": "mcpSession",
+   "value": ""
+  }
+ ],
+ "item": [
+  {
+   "name": "1 Smoke and security",
+   "item": [
+    {
+     "name": "Health",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": "{{baseUrl}}/actuator/health",
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "No API key is rejected",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": "{{baseUrl}}/api/v1/approvals",
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 401', () => pm.response.to.have.status(401));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Wrong API key is rejected",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "wrong"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/approvals",
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 401', () => pm.response.to.have.status(401));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Invalid serviceName is rejected",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/incidents",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"id\": \"BAD\",\n  \"title\": \"x\",\n  \"description\": \"x\",\n  \"domain\": \"Claims\",\n  \"serviceName\": \"Bad Name!\",\n  \"usersImpactedPercent\": 1,\n  \"regulatoryBreach\": false,\n  \"workaround\": true\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 400', () => pm.response.to.have.status(400));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "2 Rules and workflows (no chat calls)",
+   "item": [
+    {
+     "name": "Simulate 40 tickets",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/simulate?count=40",
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "const d = pm.response.json();",
+         "pm.test('40 tickets', () => pm.expect(Object.values(d).reduce((a,b)=>a+b,0)).to.eql(40));",
+         "pm.test('2 are P1', () => pm.expect(d.P1).to.eql(2));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Group duplicates",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/incidents/group",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "[\n  {\n    \"id\": \"G1\",\n    \"title\": \"Timeout error 101\",\n    \"description\": \"x\",\n    \"domain\": \"Claims\",\n    \"serviceName\": \"claims-service\",\n    \"usersImpactedPercent\": 1,\n    \"regulatoryBreach\": false,\n    \"workaround\": true\n  },\n  {\n    \"id\": \"G2\",\n    \"title\": \"Timeout error 202\",\n    \"description\": \"x\",\n    \"domain\": \"Claims\",\n    \"serviceName\": \"claims-service\",\n    \"usersImpactedPercent\": 1,\n    \"regulatoryBreach\": false,\n    \"workaround\": true\n  },\n  {\n    \"id\": \"G3\",\n    \"title\": \"Label typo\",\n    \"description\": \"x\",\n    \"domain\": \"Billing\",\n    \"serviceName\": \"billing-service\",\n    \"usersImpactedPercent\": 1,\n    \"regulatoryBreach\": false,\n    \"workaround\": true\n  }\n]"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('G1 and G2 grouped', () => pm.expect(pm.response.json()['claims-service: timeout error #']).to.have.members(['G1','G2']));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "SLA contention",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/sla/contention",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "[\n  {\n    \"id\": \"A\",\n    \"severity\": \"P2\",\n    \"elapsedMinutes\": 180\n  },\n  {\n    \"id\": \"B\",\n    \"severity\": \"P2\",\n    \"elapsedMinutes\": 60\n  }\n]"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "const d = pm.response.json();",
+         "pm.test('A first and escalated', () => { pm.expect(d[0].id).to.eql('A'); pm.expect(d[0].escalate).to.be.true; pm.expect(d[0].burnRate).to.eql(0.75); });",
+         "pm.test('B not escalated', () => pm.expect(d[1].escalate).to.be.false);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "P2 capacity plan",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/sla/plan",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "[\n  {\n    \"id\": \"report\",\n    \"elapsedMinutes\": 60,\n    \"financialOrRegulatory\": 1,\n    \"usersImpactedPercent\": 1\n  },\n  {\n    \"id\": \"billing\",\n    \"elapsedMinutes\": 60,\n    \"financialOrRegulatory\": 5,\n    \"usersImpactedPercent\": 20\n  }\n]"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "const d = pm.response.json();",
+         "pm.test('billing ranked first', () => pm.expect(d[0].id).to.eql('billing'));",
+         "pm.test('reviewer differs', () => pm.expect(d[0].primary).to.not.eql(d[0].reviewer));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "War room plan",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/war-room",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"incidentId\": \"DEMO-1\",\n  \"impact\": \"Claim payouts failing\",\n  \"actionsTaken\": \"Investigating\",\n  \"eta\": \"TBD\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('3 tracks', () => pm.expect(pm.response.json().tracks).to.have.lengthOf(3));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Post-deploy: rollback",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/post-deployment",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"incidentId\": \"INC-PD\",\n  \"minutesSinceDeploy\": 35,\n  \"errorRateBefore\": 0.2,\n  \"errorRateAfter\": 7,\n  \"featureFlagged\": false\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "const d = pm.response.json();",
+         "pm.test('IMMEDIATE_ROLLBACK', () => pm.expect(d.recommendation).to.eql('IMMEDIATE_ROLLBACK'));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Post-deploy: hotfix",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/post-deployment",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"incidentId\": \"INC-PD\",\n  \"minutesSinceDeploy\": 35,\n  \"errorRateBefore\": 0.2,\n  \"errorRateAfter\": 0.3,\n  \"featureFlagged\": false\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "const d = pm.response.json();",
+         "pm.test('TARGETED_HOTFIX_INVESTIGATION', () => pm.expect(d.recommendation).to.eql('TARGETED_HOTFIX_INVESTIGATION'));",
+         "pm.test('no rollback approval', () => pm.expect(d.rollbackApprovalId).to.be.null);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Post-deploy: kill switch",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/post-deployment",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"incidentId\": \"INC-PD\",\n  \"minutesSinceDeploy\": 35,\n  \"errorRateBefore\": 0.2,\n  \"errorRateAfter\": 7,\n  \"featureFlagged\": true\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "const d = pm.response.json();",
+         "pm.test('FEATURE_FLAG_KILL_SWITCH', () => pm.expect(d.recommendation).to.eql('FEATURE_FLAG_KILL_SWITCH'));",
+         "pm.collectionVariables.set('approvalId', d.rollbackApprovalId);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Gate stays L1",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/escalations",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"incidentId\": \"DEMO-1\",\n  \"healthChecked\": false,\n  \"probesChecked\": false,\n  \"knownErrorSearched\": false,\n  \"permissionsVerified\": false,\n  \"tracesCorrelated\": false,\n  \"payloadValidated\": false,\n  \"dbStateVerified\": false,\n  \"mitigationTried\": false,\n  \"defect\": \"NONE\",\n  \"stackTrace\": \"HikariPool timeout for user jo@example.com\",\n  \"version\": \"2.14.0\",\n  \"commit\": \"a1b2c3d\",\n  \"reproductionPayload\": \"claim 1234567\",\n  \"similarIncidents\": [\n    \"claims-service__pm-lock.md\"\n  ],\n  \"suggestedFix\": \"Shorten the transaction\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "const d = pm.response.json();",
+         "pm.test('tier L1', () => pm.expect(d.tier).to.eql('L1'));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Gate stays L2",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/escalations",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"incidentId\": \"DEMO-1\",\n  \"healthChecked\": true,\n  \"probesChecked\": true,\n  \"knownErrorSearched\": true,\n  \"permissionsVerified\": true,\n  \"tracesCorrelated\": false,\n  \"payloadValidated\": false,\n  \"dbStateVerified\": false,\n  \"mitigationTried\": false,\n  \"defect\": \"NONE\",\n  \"stackTrace\": \"HikariPool timeout for user jo@example.com\",\n  \"version\": \"2.14.0\",\n  \"commit\": \"a1b2c3d\",\n  \"reproductionPayload\": \"claim 1234567\",\n  \"similarIncidents\": [\n    \"claims-service__pm-lock.md\"\n  ],\n  \"suggestedFix\": \"Shorten the transaction\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "const d = pm.response.json();",
+         "pm.test('tier L2', () => pm.expect(d.tier).to.eql('L2'));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Audit for DEMO-1",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/incidents/DEMO-1/audit",
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('gate recorded', () => pm.expect(pm.response.text()).to.include('gate L2'));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Resolve a ticket",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/incidents/SIM-1/resolve",
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Resolve unknown ticket",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/incidents/NOPE/resolve",
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 404', () => pm.response.to.have.status(404));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "3 Approvals",
+   "item": [
+    {
+     "name": "List approvals",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/approvals",
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('captured approval is pending', () => pm.expect(pm.response.json().find(a => a.id === pm.collectionVariables.get('approvalId')).approved).to.be.false);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Operator key cannot approve",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/approvals/{{approvalId}}/approve",
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 401', () => pm.response.to.have.status(401));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Approve",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{approverKey}}"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/approvals/{{approvalId}}/approve",
+      "description": "WARNING: calls ACTION_WEBHOOK_URL if set."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('approved', () => pm.expect(pm.response.json().approved).to.be.true);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Audit shows approval",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/incidents/INC-PD/audit",
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('approval recorded', () => pm.expect(pm.response.text()).to.include('approved:'));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "4 LLM and RAG (uses API credits)",
+   "item": [
+    {
+     "name": "Analyze P1 claims incident",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/incidents",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"id\": \"INC-P1\",\n  \"title\": \"Claims payout failing\",\n  \"description\": \"Timeouts after release\",\n  \"domain\": \"Claims\",\n  \"serviceName\": \"claims-service\",\n  \"usersImpactedPercent\": 30,\n  \"regulatoryBreach\": false,\n  \"workaround\": false\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "const d = pm.response.json();",
+         "pm.test('P1 with approval', () => { pm.expect(d.severity).to.eql('P1'); pm.expect(d.approvalId).to.not.be.null; });",
+         "pm.test('has findings', () => pm.expect(d.findings).to.not.be.empty);",
+         "pm.test('cites knowledge', () => pm.expect(d.citations).to.not.be.empty);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Analyze P2 quote latency",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/incidents",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"id\": \"INC-P2\",\n  \"title\": \"Quote latency\",\n  \"description\": \"Quotes take 12s, retry works\",\n  \"domain\": \"PolicyCore\",\n  \"serviceName\": \"quote-service\",\n  \"usersImpactedPercent\": 5,\n  \"regulatoryBreach\": false,\n  \"workaround\": true\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "const d = pm.response.json();",
+         "pm.test('P2 or raised to P1', () => pm.expect(d.severity).to.be.oneOf(['P1','P2']));",
+         "pm.test('has findings', () => pm.expect(d.findings).to.not.be.empty);",
+         "pm.test('cites knowledge', () => pm.expect(d.citations).to.not.be.empty);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Draft client update",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "text/plain"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/comms/INC-P1",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "Payouts delayed since 10:00. No workaround yet. ETA unknown."
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('queued, not sent', () => pm.expect(pm.response.json().approved).to.be.false);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Agent DIAGNOSTICS",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "text/plain"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/agents/DIAGNOSTICS/INC-P1",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "claims-service payouts timing out"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('has text', () => pm.expect(pm.response.text()).to.not.be.empty);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Agent POST_DEPLOYMENT",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "text/plain"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/agents/POST_DEPLOYMENT/INC-P1",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "claims-service payouts timing out"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('has text', () => pm.expect(pm.response.text()).to.not.be.empty);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Agent WAR_ROOM",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "text/plain"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/agents/WAR_ROOM/INC-P1",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "claims-service payouts timing out"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('has text', () => pm.expect(pm.response.text()).to.not.be.empty);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Agent L3_DOSSIER",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "text/plain"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/agents/L3_DOSSIER/INC-P1",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "claims-service payouts timing out"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('has text', () => pm.expect(pm.response.text()).to.not.be.empty);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Gate reaches L3",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-API-Key",
+        "value": "{{operatorKey}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/api/v1/escalations",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"incidentId\": \"DEMO-1\",\n  \"healthChecked\": true,\n  \"probesChecked\": true,\n  \"knownErrorSearched\": true,\n  \"permissionsVerified\": true,\n  \"tracesCorrelated\": true,\n  \"payloadValidated\": true,\n  \"dbStateVerified\": true,\n  \"mitigationTried\": true,\n  \"defect\": \"RACE_CONDITION\",\n  \"stackTrace\": \"HikariPool timeout for user jo@example.com\",\n  \"version\": \"2.14.0\",\n  \"commit\": \"a1b2c3d\",\n  \"reproductionPayload\": \"claim 1234567\",\n  \"similarIncidents\": [\n    \"claims-service__pm-lock.md\"\n  ],\n  \"suggestedFix\": \"Shorten the transaction\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "const d = pm.response.json();",
+         "pm.test('tier L3', () => pm.expect(d.tier).to.eql('L3'));",
+         "pm.test('masked', () => pm.expect(d.dossier.reproductionPayload).to.eql('claim <id>'));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "5 MCP server",
+   "item": [
+    {
+     "name": "Initialize",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Accept",
+        "value": "application/json, text/event-stream"
+       }
+      ],
+      "url": "{{baseUrl}}/mcp",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"postman\", \"version\": \"1\"}}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.collectionVariables.set('mcpSession', pm.response.headers.get('Mcp-Session-Id'));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Initialized notification",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Accept",
+        "value": "application/json, text/event-stream"
+       },
+       {
+        "key": "Mcp-Session-Id",
+        "value": "{{mcpSession}}"
+       },
+       {
+        "key": "MCP-Protocol-Version",
+        "value": "2025-06-18"
+       }
+      ],
+      "url": "{{baseUrl}}/mcp",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('accepted', () => pm.expect(pm.response.code).to.be.oneOf([200,202]));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "List tools",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Accept",
+        "value": "application/json, text/event-stream"
+       },
+       {
+        "key": "Mcp-Session-Id",
+        "value": "{{mcpSession}}"
+       },
+       {
+        "key": "MCP-Protocol-Version",
+        "value": "2025-06-18"
+       }
+      ],
+      "url": "{{baseUrl}}/mcp",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/list\"}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));",
+         "pm.test('splunk_search', () => pm.expect(pm.response.text()).to.include('splunk_search'));",
+         "pm.test('service_metrics', () => pm.expect(pm.response.text()).to.include('service_metrics'));",
+         "pm.test('stack_traces', () => pm.expect(pm.response.text()).to.include('stack_traces'));",
+         "pm.test('apm_bottlenecks', () => pm.expect(pm.response.text()).to.include('apm_bottlenecks'));",
+         "pm.test('recent_deployments', () => pm.expect(pm.response.text()).to.include('recent_deployments'));",
+         "pm.test('itsm_history', () => pm.expect(pm.response.text()).to.include('itsm_history'));",
+         "pm.test('open_incidents', () => pm.expect(pm.response.text()).to.include('open_incidents'));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Call splunk_search",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Accept",
+        "value": "application/json, text/event-stream"
+       },
+       {
+        "key": "Mcp-Session-Id",
+        "value": "{{mcpSession}}"
+       },
+       {
+        "key": "MCP-Protocol-Version",
+        "value": "2025-06-18"
+       }
+      ],
+      "url": "{{baseUrl}}/mcp",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"splunk_search\", \"arguments\": {\"term\": \"claims-service\"}}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Call service_metrics",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Accept",
+        "value": "application/json, text/event-stream"
+       },
+       {
+        "key": "Mcp-Session-Id",
+        "value": "{{mcpSession}}"
+       },
+       {
+        "key": "MCP-Protocol-Version",
+        "value": "2025-06-18"
+       }
+      ],
+      "url": "{{baseUrl}}/mcp",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\"jsonrpc\": \"2.0\", \"id\": 4, \"method\": \"tools/call\", \"params\": {\"name\": \"service_metrics\", \"arguments\": {\"service\": \"claims-service\"}}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Call recent_deployments",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Accept",
+        "value": "application/json, text/event-stream"
+       },
+       {
+        "key": "Mcp-Session-Id",
+        "value": "{{mcpSession}}"
+       },
+       {
+        "key": "MCP-Protocol-Version",
+        "value": "2025-06-18"
+       }
+      ],
+      "url": "{{baseUrl}}/mcp",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\"jsonrpc\": \"2.0\", \"id\": 5, \"method\": \"tools/call\", \"params\": {\"name\": \"recent_deployments\", \"arguments\": {\"service\": \"claims-service\"}}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Call open_incidents",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Accept",
+        "value": "application/json, text/event-stream"
+       },
+       {
+        "key": "Mcp-Session-Id",
+        "value": "{{mcpSession}}"
+       },
+       {
+        "key": "MCP-Protocol-Version",
+        "value": "2025-06-18"
+       }
+      ],
+      "url": "{{baseUrl}}/mcp",
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\"jsonrpc\": \"2.0\", \"id\": 6, \"method\": \"tools/call\", \"params\": {\"name\": \"open_incidents\", \"arguments\": {}}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('status 200', () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
